@@ -120,8 +120,14 @@ service container:
   `if: ${{ !cancelled() }}`, so a failing run keeps its evidence. Retention is 14 days, long enough
   for a review, short enough that the artifacts do not pile up.
 - The k6 summary is exported with `--summary-export` and uploaded; the console summary alone dies
-  with the log.
-- The ZAP HTML, JSON and Markdown reports upload even when the scan reports alerts.
+  with the log. k6 does not create the output directory, so the job creates `reports/` first.
+- The ZAP HTML, JSON and Markdown reports upload even when the scan reports alerts. The scan runs in
+  a container that does not share the runner's user, so `zap/out/` is made world-writable before the
+  scan; otherwise the container cannot write its reports and the artifact step uploads nothing.
+- Both directories were missing on the first CI runs and the pipeline stayed green while the
+  `k6-summary` and `zap-reports` artifacts were silently absent: the upload step defaults to a
+  warning when its path matches nothing. Creating the directories is what makes the evidence above
+  actually exist.
 - `publish-report` runs only on `push` to `main`, uses the `github-pages` environment and the official
   Pages actions, and takes the report the UI job produced. A pull request cannot publish.
 
