@@ -15,7 +15,7 @@ export const options = {
     // Requirements written in docs/pipeline-plan.md, not tuned to make a run pass.
     http_req_failed: ['rate<0.01'],
     checks: ['rate>0.99'],
-    http_req_duration: ['p(95)<1', 'p(99)<1000'],
+    http_req_duration: ['p(95)<500', 'p(99)<1000'],
     // A per-endpoint budget, so a slow catalogue endpoint cannot hide behind a fast one.
     'http_req_duration{endpoint:catalogue}': ['p(95)<500'],
     'http_req_duration{endpoint:product}': ['p(95)<500'],
