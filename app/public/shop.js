@@ -35,7 +35,6 @@ async function loadCatalogue() {
     for (const product of products) {
       const card = document.createElement('article');
       card.className = 'card';
-      card.dataset.testid = 'product-card';
       const title = document.createElement('h2');
       const link = document.createElement('a');
       link.href = `/product.html?id=${product.id}`;
