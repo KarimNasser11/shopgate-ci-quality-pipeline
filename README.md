@@ -10,6 +10,8 @@ report to GitHub Pages from `main` only, and combines all four results into one 
 that branch protection requires before a merge.
 
 - Published Playwright report: https://karimnasser11.github.io/shopgate-ci-quality-pipeline/
+- Latest green run on `main`: https://github.com/KarimNasser11/shopgate-ci-quality-pipeline/actions/runs/53084261986 (2 m 16 s, every job green)
+- Evidence index (green run, Pages, branch protection, four seeded-fault pull requests): [evidence/README.md](evidence/README.md)
 - Latest runs: https://github.com/KarimNasser11/shopgate-ci-quality-pipeline/actions/workflows/ci.yml
 - Pipeline plan (read this first): [`docs/pipeline-plan.md`](docs/pipeline-plan.md)
 
@@ -37,6 +39,8 @@ pull_request / push to main / manual
 | `zap-baseline` | No regressions against the triaged alerts; the header pinned to FAIL is still sent | Security | `zap-reports` (HTML, JSON, Markdown) | 20 min |
 | `publish-report` | The Playwright report is published, from `main` only | - | GitHub Pages site | 10 min |
 | `quality-gate` | All four gates passed, so the merge is allowed | Merge | the printed results of all four jobs | 5 min |
+
+Measured on a GitHub-hosted runner: the whole pull-request pipeline runs in 2 m 18 s (api-tests 34 s, ui-tests 73 s, k6-smoke 126 s, zap-baseline 93 s, quality-gate 2 s), well inside the 15-minute budget. `main` adds the load profile and the Pages publish: 4 m 26 s on the first green run.
 
 Every job uses `npm ci`, declares `timeout-minutes`, and the workflow asks for `contents: read` only.
 The only wider permission is on `publish-report` (`pages: write`, `id-token: write`) and it is

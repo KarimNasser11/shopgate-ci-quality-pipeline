@@ -146,6 +146,20 @@ dominate. The measured pull-request time from the first green run is recorded in
 run link. If it exceeds the 15-minute budget, the recorded decision here is to keep the four gates and
 move the load profile and the ZAP scan to `main`, in that order - not to drop a gate.
 
+### Measured on a GitHub-hosted runner
+
+| Job | Measured (run 53082011476) |
+|---|---|
+| api-tests | 34 s |
+| ui-tests | 73 s |
+| k6-smoke (smoke profile) | 126 s |
+| zap-baseline | 93 s |
+| publish-report | 15 s (main only) |
+| quality-gate | 2 s |
+| Total wall-clock | 2 m 18 s against the 15-minute budget |
+
+On main the same pipeline plus the load profile and the Pages publish measured 4 m 26 s (run 53083421833) and the final green run measured 2 m 16 s (run 53084261986). No sharding, no extra workers and no gate moved to main was needed; the recorded decision is to keep all four gates on every pull request and revisit only if a future change pushes the total past 15 minutes.
+
 ## 9. Secrets and variables, by name only
 
 | Name | Kind | Used by |
