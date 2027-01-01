@@ -202,6 +202,11 @@ jobs:
           echo "app did not answer on $BASE_URL/api/health within 60 s"
           cat app.log
           exit 1
+      - name: Create the k6 report directory
+        # k6 writes the summary with --summary-export and does not create the directory itself; on a
+        # fresh checkout the export failed with "no such file or directory" and the artifact step
+        # then had nothing to upload. The directory has to exist before the first k6 run.
+        run: mkdir -p reports
       - name: Run the k6 smoke profile (2 VUs, 30 s)
         env:
           BASE_URL: ${{ env.BASE_URL }}
@@ -282,6 +287,10 @@ jobs:
         # The pipeline decision is in docs/pipeline-plan.md: 1 and 3 fail the job, 2 does not.
         run: |
           mkdir -p zap/out
+          # The ZAP image runs as its own user, not as the runner's, so the bind-mounted output
+          # directory must be writable by it: without this the container could not write the HTML
+          # report (AccessDeniedException) and the artifact step had nothing to upload.
+          chmod -R 777 zap/out
           set +e
           docker run --rm \
             --add-host=host.docker.internal:host-gateway \
