@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ShopGate - cart</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-page="cart">
+    <header>
+      <strong>ShopGate</strong>
+      <a href="/">Catalogue</a>
+      <a href="/login.html">Sign in</a>
+    </header>
+    <main>
+      <h1>Your cart</h1>
+      <p id="account" data-testid="account"></p>
+      <ul id="items" data-testid="cart-items"></ul>
+      <button id="place" data-testid="place-order">Place order</button>
+      <p class="status" id="status"></p>
+    </main>
+    <script src="/shop.js"></script>
+  </body>
+</html>

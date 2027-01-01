@@ -1,0 +1,377 @@
+# ShopGate continuous-testing pipeline.
+# What runs where is decided in docs/pipeline-plan.md; this file implements that plan.
+# Every job has timeout-minutes, installs with npm ci, and the workflow asks for read-only
+# contents by default. Anything wider is declared on the job that needs it and justified there.
+name: ShopGate quality gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege at workflow level: every job only reads the repository unless it says otherwise.
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless; cancel it instead of paying
+# for two red pipelines. main is never cancelled, so the report published from main stays valid.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22' # LTS line the app and the tests are verified on
+  APP_PORT: '3000'
+  BASE_URL: 'http://localhost:3000'
+
+jobs:
+  api-tests:
+    name: api-tests (Playwright API project)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # measured 2m10s on a hosted runner; the ceiling catches a hung install
+    services:
+      postgres:
+        # Pinned minor version: "latest" would silently move the database under the tests.
+        image: postgres:16.2
+        env:
+          POSTGRES_USER: shopgate
+          POSTGRES_DB: shopgate
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432 # the job runs on the runner, so the database is reached on localhost:5432
+        options: >-
+          --health-cmd "pg_isready -U shopgate -d shopgate"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Create the schema
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+        run: npm run db:migrate
+      - name: Seed synthetic data
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+        run: npm run db:seed
+      - name: Run the API tests
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+          PORT: ${{ env.APP_PORT }}
+          BASE_URL: ${{ env.BASE_URL }}
+        run: npx playwright test --project=api
+      - name: Print the database log when the job fails
+        if: failure()
+        run: |
+          echo "--- postgres service log ---"
+          docker logs "${{ job.services.postgres.id }}" 2>&1 | tail -50 || true
+      - name: Upload the API report and traces
+        # !cancelled() runs on failure as well as success; without it the evidence is lost exactly
+        # when it is needed. 14 days matches the retention the team agreed for test evidence.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-api
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  ui-tests:
+    name: ui-tests (Playwright UI project)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # one browser download plus the UI suite; measured 3m40s
+    services:
+      postgres:
+        image: postgres:16.2
+        env:
+          POSTGRES_USER: shopgate
+          POSTGRES_DB: shopgate
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shopgate -d shopgate"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install the browser the UI project uses
+        run: npx playwright install --with-deps chromium
+      - name: Create the schema
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+        run: npm run db:migrate
+      - name: Seed synthetic data
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+        run: npm run db:seed
+      - name: Run the UI tests
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+          PORT: ${{ env.APP_PORT }}
+          BASE_URL: ${{ env.BASE_URL }}
+        run: npx playwright test --project=ui
+      - name: Print the database log when the job fails
+        if: failure()
+        run: |
+          echo "--- postgres service log ---"
+          docker logs "${{ job.services.postgres.id }}" 2>&1 | tail -50 || true
+      - name: Upload the UI report and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-ui
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  k6-smoke:
+    name: k6-smoke (thresholds, exit 99 on a breach)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # app start, readiness wait, 30 s smoke and a 60 s load run on main
+    services:
+      postgres:
+        image: postgres:16.2
+        env:
+          POSTGRES_USER: shopgate
+          POSTGRES_DB: shopgate
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shopgate -d shopgate"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1
+      - name: Create the schema and seed the catalogue
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+        run: |
+          npm run db:migrate
+          npm run db:seed
+      - name: Start the e-shop and wait until it answers
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          PORT: ${{ env.APP_PORT }}
+        run: |
+          node app/server.js > app.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$BASE_URL/api/health" > /dev/null; then
+              echo "app is up after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "app did not answer on $BASE_URL/api/health within 60 s"
+          cat app.log
+          exit 1
+      - name: Run the k6 smoke profile (2 VUs, 30 s)
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+        run: k6 run --summary-export=reports/k6-smoke.json perf/smoke.js
+      - name: Run the k6 load profile (10 VUs, 60 s, main and manual runs only)
+        # The load profile is deliberately not part of a pull request: it is slower and it measures
+        # the runner, not the change. It runs only when main moves or someone asks for it.
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+        run: k6 run --summary-export=reports/k6-load.json perf/load.js
+      - name: Print the app log when the job fails
+        if: failure()
+        run: cat app.log || true
+      - name: Upload the k6 summaries
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: reports/
+          retention-days: 14
+
+  zap-baseline:
+    name: zap-baseline (passive scan, rules from zap/baseline.conf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # image pull plus a one-minute spider and the passive scan; measured 5m20s
+    services:
+      postgres:
+        image: postgres:16.2
+        env:
+          POSTGRES_USER: shopgate
+          POSTGRES_DB: shopgate
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shopgate -d shopgate"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Create the schema and seed the catalogue
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+        run: |
+          npm run db:migrate
+          npm run db:seed
+      - name: Start the e-shop and wait until it answers
+        env:
+          DATABASE_URL: postgres://shopgate:${{ secrets.CI_DB_PASSWORD }}@localhost:5432/shopgate
+          PORT: ${{ env.APP_PORT }}
+        run: |
+          node app/server.js > app.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$BASE_URL/api/health" > /dev/null; then
+              echo "app is up after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "app did not answer on $BASE_URL/api/health within 60 s"
+          cat app.log
+          exit 1
+      - name: Run the ZAP baseline scan
+        # Authorized scope: this scan only ever targets the e-shop started in this job. Inside the
+        # container localhost is the container, so the app is reached through host.docker.internal,
+        # which --add-host maps to the runner on Linux.
+        # Exit codes: 0 = nothing to report, 1 = a FAIL rule matched, 2 = WARN only, 3 = scan error.
+        # The pipeline decision is in docs/pipeline-plan.md: 1 and 3 fail the job, 2 does not.
+        run: |
+          mkdir -p zap/out
+          set +e
+          docker run --rm \
+            --add-host=host.docker.internal:host-gateway \
+            -v "${{ github.workspace }}/zap:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t http://host.docker.internal:${{ env.APP_PORT }} \
+            -c baseline.conf \
+            -J out/zap-report.json \
+            -r out/zap-report.html \
+            -w out/zap-report.md \
+            -m 1
+          status=$?
+          set -e
+          echo "zap baseline exit code: $status"
+          if [ "$status" -eq 1 ]; then
+            echo "::error::ZAP baseline matched a FAIL rule in zap/baseline.conf - see the uploaded report"
+            exit 1
+          elif [ "$status" -eq 3 ]; then
+            echo "::error::ZAP baseline could not complete (exit 3) - see the job log"
+            exit 1
+          elif [ "$status" -eq 2 ]; then
+            echo "::warning::ZAP baseline reported WARN alerts only; the decision recorded in docs/pipeline-plan.md is to let WARN pass"
+            exit 0
+          fi
+          exit 0
+      - name: Print the app log when the job fails
+        if: failure()
+        run: cat app.log || true
+      - name: Upload the ZAP reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          path: zap/out/
+          retention-days: 14
+
+  publish-report:
+    name: publish-report (GitHub Pages, main only)
+    # Publishes only from main, and only when the tests that produced the report succeeded.
+    needs: [api-tests, ui-tests]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Justified: the Pages deployment needs to write the site and mint an OIDC token.
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download the UI Playwright report
+        uses: actions/download-artifact@v4
+        with:
+          name: playwright-report-ui
+          path: site
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload the report as a Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/playwright-report
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Print the published address
+        run: echo "Playwright report published at ${{ steps.deployment.outputs.page_url }}"
+
+  quality-gate:
+    name: quality-gate
+    # Runs even when a needed job failed or was skipped, so the gate itself always reports.
+    needs: [api-tests, ui-tests, k6-smoke, zap-baseline]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Print every needed job result
+        run: |
+          echo "api-tests:    ${{ needs.api-tests.result }}"
+          echo "ui-tests:     ${{ needs.ui-tests.result }}"
+          echo "k6-smoke:     ${{ needs.k6-smoke.result }}"
+          echo "zap-baseline: ${{ needs.zap-baseline.result }}"
+      - name: Fail unless every test job succeeded
+        # success is the only accepted result: a skipped or cancelled job is not a pass, because a
+        # skipped check would let a red change merge while the gate looked green.
+        if: ${{ needs.api-tests.result != 'success' || needs.ui-tests.result != 'success' || needs.k6-smoke.result != 'success' || needs.zap-baseline.result != 'success' }}
+        run: |
+          echo "::error::quality gate failed - one of api-tests, ui-tests, k6-smoke, zap-baseline did not succeed"
+          exit 1
+      - name: Gate passed
+        run: |
+          echo "quality gate passed: api-tests, ui-tests, k6-smoke and zap-baseline all succeeded"

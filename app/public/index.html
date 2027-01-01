@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ShopGate - tea and kitchen shop</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-page="catalogue">
+    <header>
+      <strong>ShopGate</strong>
+      <a href="/">Catalogue</a>
+      <a href="/cart.html">Cart</a>
+      <a href="/login.html">Sign in</a>
+    </header>
+    <main>
+      <h1>Catalogue</h1>
+      <label for="search">Filter by category</label>
+      <input id="search" name="search" placeholder="tea, kitchen, gifts" />
+      <div class="grid" id="products" data-testid="product-grid"></div>
+      <p class="status" id="status"></p>
+    </main>
+    <script src="/shop.js"></script>
+  </body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "shopgate-ci-quality-pipeline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ShopGate e-shop practice app and its GitHub Actions continuous-testing pipeline (Playwright UI/API, k6 thresholds, OWASP ZAP baseline, quality gate)",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node app/server.js",
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:seed": "node scripts/seed.mjs",
+    "test": "playwright test",
+    "test:api": "playwright test --project=api",
+    "test:ui": "playwright test --project=ui",
+    "report": "playwright show-report"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "dotenv": "^16.4.7"
+  },
+  "type": "module"
+}

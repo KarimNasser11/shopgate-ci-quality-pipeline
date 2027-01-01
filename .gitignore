@@ -1,0 +1,22 @@
+# dependencies
+node_modules/
+
+# local environment: real values never leave your machine (committed file is .env.example)
+.env
+.env.*
+!.env.example
+
+# Playwright output
+test-results/
+playwright-report/
+blob-report/
+
+# local run output for the tools the pipeline runs
+perf/summary*.json
+zap/zap-report.*
+zap/zap-out/
+reports/
+
+# OS noise
+.DS_Store
+Thumbs.db
