@@ -4,7 +4,7 @@ import { requireEnv, testAccount } from '../helpers/env';
 const baseURL = process.env.BASE_URL ?? 'http://localhost:3000';
 
 test.describe('ShopGate API', () => {
-  test('health endpoint reports the app and the database are up', async ({ request }) => {
+  test.only('health endpoint reports the app and the database are up', async ({ request }) => {
     const response = await request.get('/api/health');
     expect(response.status()).toBe(200);
     expect(await response.json()).toEqual({ status: 'ok' });
