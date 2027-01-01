@@ -91,3 +91,46 @@ which is the safe default.
 The three seeded-fault pull requests and their fixed green twins are linked from `evidence/README.md`
 with the run URLs. Each one is classified here in the same five questions once the run exists; the
 entries above are the local proofs that the same failures behave as described.
+
+---
+
+## 2026-01-01 - CI: the k6 summary never reached the artifact
+
+**Class: product defect in the pipeline itself (a workflow defect).**
+
+1. **Which step stopped?** Nothing went red, which was the problem: `k6-smoke` was green, but its
+   `k6-summary` artifact was missing on the first run of the pipeline.
+2. **Full error.** The upload step printed a warning rather than an error: no files were found with
+   the provided path `reports/`. `k6 run --summary-export=reports/k6-smoke.json` fails to write the
+   file when the directory does not exist, and the export is the only thing that would have filled it.
+3. **What changed since the last green run?** First run of a new workflow - nothing to compare with,
+   so the comparison is with the local run, where the directory happened to exist.
+4. **Pattern.** Deterministic: every run, on every branch, the artifact was missing while the job was
+   green. A green job with no evidence is worse than a red one, because nobody looks.
+5. **Trace and log.** The job log shows the k6 summary in the console (the export failed silently) and
+   the upload step's "no files found" warning. The same run's ZAP job had the neighbouring problem:
+   the container wrote into `zap/out/` as a different user, so the directory permissions had to be set
+   before the scan, not after.
+
+**Next action.** Fixed in pull request #5 (merged as `db2ab75`): `mkdir -p reports` before k6 and the
+permission step for `zap/out` before the scan. The decision that an upload step whose path is empty
+warns and stays green is recorded in `docs/pipeline-plan.md`, together with the reason: an evidence
+step must never be the thing that decides a merge.
+
+---
+
+## 2026-01-01 - The four seeded faults, as run in CI
+
+These are the gate proofs, classified with the same five questions. Each one was merged green after
+the fix, so the fault is gone from `main`; the open red pull request #6 keeps one of them visible.
+
+| Fault | Failing step and first error | Class | Evidence |
+|---|---|---|---|
+| 1. Product card lost `data-testid` (PR #1) | `ui-tests`: `expect(locator).toBeVisible()` - element(s) not found | Product defect (deliberate) | red run 53082395403, green 53082830860 |
+| 2. `p(95)<1` in `perf/smoke.js` (PR #2) | `k6-smoke`: `✗ 'p(95)<1' p(95)=2.81ms`, thresholds crossed, exit 99 | Test defect (deliberate) | red run 53082408009, green 53082833842 |
+| 3. `nosniff` header removed (PR #3) | `zap-baseline`: `FAIL-NEW: X-Content-Type-Options Header Missing [10021] x 5`, zap exit 1; `api-tests` also red on the same header | Product defect (deliberate) | red run 53082413124, green 53082838183 |
+| 4. `test.only` in a spec (PR #4) | `ui-tests`: `forbidOnly` - `test.only()` is not allowed in CI | Test defect (deliberate) | red run 53082418141, green 53082841696 |
+
+In every case `quality-gate` went red with the failing job named, and the merge stayed blocked until
+the fix commit made the same job green. That is the property the gates exist for: the red check and
+the blocked merge, seen once per gate, on the real pipeline rather than on a laptop.
