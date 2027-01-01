@@ -20,6 +20,7 @@ app.disable('x-powered-by');
 // docs/pipeline-plan.md, so the baseline scan reports them as WARN and the triage file has real
 // alerts to explain. nosniff is present and pinned to FAIL in zap/baseline.conf.
 app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
